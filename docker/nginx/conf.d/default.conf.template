@@ -4,6 +4,9 @@ server {
     listen ${NGINX_PORT};
     server_name ${NGINX_SERVER_NAME};
 
+    auth_basic "Restricted Access";
+    auth_basic_user_file /etc/nginx/.htpasswd;
+
     location /console/api {
       proxy_pass http://api:5001;
       include proxy.conf;
@@ -14,7 +17,9 @@ server {
       include proxy.conf;
     }
 
+    # External API endpoint - Basic auth disabled
     location /v1 {
+      auth_basic off;
       proxy_pass http://api:5001;
       include proxy.conf;
     }
@@ -30,6 +35,7 @@ server {
     }
 
     location /e/ {
+      auth_basic off;
       proxy_pass http://plugin_daemon:5002;
       proxy_set_header Dify-Hook-Url $scheme://$host$request_uri;
       include proxy.conf;

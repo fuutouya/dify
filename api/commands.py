@@ -1662,6 +1662,112 @@ def remove_orphaned_files_on_storage(force: bool):
         click.echo(click.style(f"Removed {removed_files} orphaned files, with {error_files} errors.", fg="yellow"))
 
 
+@click.option("--days", type=int, default=30, help="Delete files older than this many days (default: 30).")
+@click.option("--dry-run", is_flag=True, help="Only list files to be deleted, do not actually delete.")
+@click.option("-f", "--force", is_flag=True, help="Skip confirmation prompt.")
+@click.option("--batch-size", type=int, default=100, help="Maximum number of files to delete per run (default: 100).")
+@click.command("cleanup-upload-files", help="Delete old upload files that are not referenced elsewhere.")
+def cleanup_upload_files(days: int, dry_run: bool, force: bool, batch_size: int):
+    """
+    Delete upload files older than N days that are not referenced by documents,
+    messages, workflow draft variables, workflow offload, or segment attachments.
+    """
+    from services.file_service import FileService
+
+    cutoff = datetime.datetime.utcnow() - datetime.timedelta(days=days)
+    click.echo(click.style(f"Finding upload files older than {days} days (before {cutoff.isoformat()}Z)...", fg="white"))
+
+    # Collect all referenced upload_file ids
+    referenced_ids = set()
+    try:
+        with db.engine.begin() as conn:
+            # documents (data_source_type=upload_file)
+            rs = conn.execute(
+                sa.text(
+                    "SELECT data_source_info::json->>'upload_file_id' FROM documents "
+                    "WHERE data_source_type = 'upload_file' AND data_source_info IS NOT NULL"
+                )
+            )
+            for row in rs:
+                if row[0]:
+                    referenced_ids.add(str(row[0]))
+
+            # message_files
+            rs = conn.execute(sa.text("SELECT upload_file_id FROM message_files WHERE upload_file_id IS NOT NULL"))
+            for row in rs:
+                referenced_ids.add(str(row[0]))
+
+            # workflow_draft_variable_files
+            rs = conn.execute(sa.text("SELECT upload_file_id FROM workflow_draft_variable_files"))
+            for row in rs:
+                referenced_ids.add(str(row[0]))
+
+            # workflow_node_execution_offload (file_id references UploadFile)
+            rs = conn.execute(sa.text("SELECT file_id FROM workflow_node_execution_offload"))
+            for row in rs:
+                referenced_ids.add(str(row[0]))
+
+            # segment_attachment_bindings (attachment_id can reference upload_files)
+            rs = conn.execute(
+                sa.text(
+                    "SELECT sab.attachment_id FROM segment_attachment_bindings sab "
+                    "INNER JOIN upload_files uf ON uf.id = sab.attachment_id"
+                )
+            )
+            for row in rs:
+                referenced_ids.add(str(row[0]))
+
+        click.echo(click.style(f"Found {len(referenced_ids)} referenced upload file IDs.", fg="white"))
+
+        # Find old, unreferenced upload files
+        stmt = (
+            select(UploadFile)
+            .where(UploadFile.created_at < cutoff)
+            .where(UploadFile.id.notin_(referenced_ids) if referenced_ids else sa.true())
+            .limit(batch_size)
+        )
+        with sessionmaker(db.engine, expire_on_commit=False)() as session:
+            to_delete = list(session.scalars(stmt).all())
+
+        if not to_delete:
+            click.echo(click.style("No old unreferenced upload files to delete.", fg="green"))
+            return
+
+        click.echo(click.style(f"Found {len(to_delete)} upload files to delete:", fg="white"))
+        for uf in to_delete[:10]:
+            click.echo(click.style(f"  - {uf.id} ({uf.key}, created {uf.created_at})", fg="black"))
+        if len(to_delete) > 10:
+            click.echo(click.style(f"  ... and {len(to_delete) - 10} more", fg="black"))
+
+        if dry_run:
+            click.echo(click.style(f"Dry run: would delete {len(to_delete)} files. Run without --dry-run to delete.", fg="yellow"))
+            return
+
+        if not force:
+            click.confirm(f"Do you want to delete {len(to_delete)} upload files?", abort=True)
+
+        file_service = FileService(db.engine)
+        deleted = 0
+        errors = 0
+        for uf in to_delete:
+            try:
+                file_service.delete_file(uf.id)
+                deleted += 1
+                click.echo(click.style(f"  Deleted: {uf.key}", fg="white"))
+            except Exception as e:
+                errors += 1
+                click.echo(click.style(f"  Error deleting {uf.id}: {e}", fg="red"))
+
+        if errors == 0:
+            click.echo(click.style(f"Successfully deleted {deleted} upload files.", fg="green"))
+        else:
+            click.echo(click.style(f"Deleted {deleted} files, {errors} errors.", fg="yellow"))
+
+    except Exception as e:
+        click.echo(click.style(f"Error: {e}", fg="red"))
+        raise
+
+
 @click.command("file-usage", help="Query file usages and show where files are referenced.")
 @click.option("--file-id", type=str, default=None, help="Filter by file UUID.")
 @click.option("--key", type=str, default=None, help="Filter by storage key.")

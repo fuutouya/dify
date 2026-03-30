@@ -55,6 +55,7 @@ x-shared-env: &shared-api-worker-env
   ENABLE_WEBSITE_JINAREADER: ${ENABLE_WEBSITE_JINAREADER:-true}
   ENABLE_WEBSITE_FIRECRAWL: ${ENABLE_WEBSITE_FIRECRAWL:-true}
   ENABLE_WEBSITE_WATERCRAWL: ${ENABLE_WEBSITE_WATERCRAWL:-true}
+  FIRECRAWL_SITEMAP_MODE: ${FIRECRAWL_SITEMAP_MODE:-skip}
   NEXT_PUBLIC_ENABLE_SINGLE_DOLLAR_LATEX: ${NEXT_PUBLIC_ENABLE_SINGLE_DOLLAR_LATEX:-false}
   DB_TYPE: ${DB_TYPE:-postgresql}
   DB_USERNAME: ${DB_USERNAME:-postgres}
@@ -751,6 +752,10 @@ services:
     volumes:
       # Mount the storage directory to the container, for storing user files.
       - ./volumes/app/storage:/app/api/storage
+      - ../api/core/rag/extractor/firecrawl/firecrawl_app.py:/app/api/core/rag/extractor/firecrawl/firecrawl_app.py
+      - ../api/services/website_service.py:/app/api/services/website_service.py
+      # Cleanup script (optional)
+      - ../scripts:/scripts:ro
     networks:
       - ssrf_proxy_network
       - default
@@ -790,6 +795,8 @@ services:
     volumes:
       # Mount the storage directory to the container, for storing user files.
       - ./volumes/app/storage:/app/api/storage
+      - ../api/core/rag/extractor/firecrawl/firecrawl_app.py:/app/api/core/rag/extractor/firecrawl/firecrawl_app.py
+      - ../api/services/website_service.py:/app/api/services/website_service.py
     networks:
       - ssrf_proxy_network
       - default
@@ -1090,6 +1097,7 @@ services:
       - ./nginx/https.conf.template:/etc/nginx/https.conf.template
       - ./nginx/conf.d:/etc/nginx/conf.d
       - ./nginx/docker-entrypoint.sh:/docker-entrypoint-mount.sh
+      - ./nginx/.htpasswd:/etc/nginx/.htpasswd
       - ./nginx/ssl:/etc/ssl # cert dir (legacy)
       - ./volumes/certbot/conf/live:/etc/letsencrypt/live # cert dir (with certbot container)
       - ./volumes/certbot/conf:/etc/letsencrypt

@@ -1,6 +1,7 @@
 import json
 import time
 from typing import Any, cast
+from urllib.parse import urlparse, urlunparse
 
 import httpx
 
@@ -76,7 +77,7 @@ class FirecrawlApp:
                 total = crawl_status_response.get("total", 0)
                 if total == 0:
                     raise Exception("Failed to check crawl status. Error: No page found")
-                data = crawl_status_response.get("data", [])
+                data = self._get_all_crawl_data(crawl_status_response)
                 url_data_list = []
                 for item in data:
                     if isinstance(item, dict) and "metadata" in item and "markdown" in item:
@@ -141,6 +142,28 @@ class FirecrawlApp:
             else:
                 return response
         return response
+
+    def _rewrite_next_url(self, next_url: str) -> str:
+        """Rewrite the host/port of a Firecrawl next-page URL to match self.base_url,
+        so pagination works when Firecrawl returns localhost URLs that are
+        unreachable from inside a different Docker container."""
+        base = urlparse(self.base_url.rstrip("/"))
+        parsed = urlparse(next_url)
+        return urlunparse(parsed._replace(scheme=base.scheme, netloc=base.netloc))
+
+    def _get_all_crawl_data(self, crawl_status_response: dict[str, Any]) -> list[dict[str, Any]]:
+        headers = self._prepare_headers()
+        all_data = list(crawl_status_response.get("data", []))
+        next_url = crawl_status_response.get("next")
+        while next_url:
+            next_url = self._rewrite_next_url(next_url)
+            response = self._get_request(next_url, headers)
+            if response.status_code != 200:
+                break
+            page = response.json()
+            all_data.extend(page.get("data", []))
+            next_url = page.get("next")
+        return all_data
 
     def _handle_error(self, response, action):
         try:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 from dataclasses import dataclass
 from typing import Any
 
@@ -118,6 +119,13 @@ class WebsiteCrawlStatusApiRequest:
 class WebsiteService:
     """Service class for website crawling operations using different providers."""
 
+    @staticmethod
+    def _get_firecrawl_sitemap_mode() -> str:
+        sitemap_mode = os.getenv("FIRECRAWL_SITEMAP_MODE", "").strip().lower()
+        if sitemap_mode in {"skip", "include", "only"}:
+            return sitemap_mode
+        return "skip"
+
     @classmethod
     def _get_credentials_and_config(cls, tenant_id: str, provider: str) -> tuple[Any, Any]:
         """Get and validate credentials for a provider."""
@@ -177,6 +185,7 @@ class WebsiteService:
     @classmethod
     def _crawl_with_firecrawl(cls, request: CrawlRequest, api_key: str, config: dict) -> dict[str, Any]:
         firecrawl_app = FirecrawlApp(api_key=api_key, base_url=config.get("base_url"))
+        sitemap_mode = cls._get_firecrawl_sitemap_mode()
 
         params: dict[str, Any]
         if not request.options.crawl_sub_pages:
@@ -184,6 +193,7 @@ class WebsiteService:
                 "includePaths": [],
                 "excludePaths": [],
                 "limit": 1,
+                "sitemap": sitemap_mode,
                 "scrapeOptions": {"onlyMainContent": request.options.only_main_content},
             }
         else:
@@ -191,6 +201,7 @@ class WebsiteService:
                 "includePaths": request.options.get_include_paths(),
                 "excludePaths": request.options.get_exclude_paths(),
                 "limit": request.options.limit,
+                "sitemap": sitemap_mode,
                 "scrapeOptions": {"onlyMainContent": request.options.only_main_content},
             }
 
